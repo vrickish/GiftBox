@@ -3,17 +3,26 @@
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import type { ExchangeConfig, ParticipantRecord } from '@/lib/registration';
+import type { PairingDisplayRow } from '@/lib/pairings';
 
 interface AdminDashboardProps {
   config: ExchangeConfig;
   participants: ParticipantRecord[];
+  pairings: PairingDisplayRow[];
 }
 
-export function AdminDashboard({ config, participants }: AdminDashboardProps) {
+export function AdminDashboard({
+  config,
+  participants,
+  pairings,
+}: AdminDashboardProps) {
   const router = useRouter();
   const [search, setSearch] = useState('');
   const [signingOut, setSigningOut] = useState(false);
-  const [logoutError, setLogoutError] = useState<string | null>(null);
+  const [pairingBusy, setPairingBusy] = useState(false);
+  const [confirmingReset, setConfirmingReset] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
@@ -40,20 +49,97 @@ export function AdminDashboard({ config, participants }: AdminDashboardProps) {
 
   async function handleLogout() {
     if (signingOut) return;
-    setLogoutError(null);
+    setActionError(null);
     setSigningOut(true);
     try {
       const res = await fetch('/api/admin/logout', { method: 'POST' });
       if (!res.ok) {
-        setLogoutError('Could not sign out. Please try again.');
+        setActionError('Could not sign out. Please try again.');
         return;
       }
       router.refresh();
     } catch {
-      setLogoutError('Network error while signing out. Please try again.');
+      setActionError('Network error while signing out. Please try again.');
     } finally {
       if (mountedRef.current) {
         setSigningOut(false);
+      }
+    }
+  }
+
+  async function handleGeneratePairings() {
+    if (pairingBusy) return;
+    setActionError(null);
+    setActionNotice(null);
+    setPairingBusy(true);
+    try {
+      const res = await fetch('/api/admin/pairings', { method: 'POST' });
+      let payload: {
+        pairingsCount?: number;
+        warning?: string;
+        error?: string;
+      } | null = null;
+      try {
+        payload = (await res.json()) as {
+          pairingsCount?: number;
+          warning?: string;
+          error?: string;
+        };
+      } catch {
+        payload = null;
+      }
+
+      if (!res.ok) {
+        setActionError(payload?.error ?? 'Failed to generate pairings.');
+        return;
+      }
+
+      setActionNotice(
+        payload?.warning ??
+          `Generated ${payload?.pairingsCount ?? participants.length} gift pairings! Registration is now locked.`
+      );
+      router.refresh();
+    } catch {
+      setActionError('Network error while generating pairings.');
+    } finally {
+      if (mountedRef.current) {
+        setPairingBusy(false);
+      }
+    }
+  }
+
+  async function handleResetPairings() {
+    if (pairingBusy) return;
+    setActionError(null);
+    setActionNotice(null);
+    setPairingBusy(true);
+    try {
+      const res = await fetch('/api/admin/pairings', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ confirm: true }),
+      });
+
+      let payload: { ok?: boolean; error?: string } | null = null;
+      try {
+        payload = (await res.json()) as { ok?: boolean; error?: string };
+      } catch {
+        payload = null;
+      }
+
+      if (!res.ok || !payload?.ok) {
+        setActionError(payload?.error ?? 'Failed to reset pairings.');
+        return;
+      }
+
+      setConfirmingReset(false);
+      setActionNotice('Pairings cleared. Registration is open again.');
+      router.refresh();
+    } catch {
+      setActionError('Network error while resetting pairings.');
+    } finally {
+      if (mountedRef.current) {
+        setPairingBusy(false);
       }
     }
   }
@@ -85,12 +171,21 @@ export function AdminDashboard({ config, participants }: AdminDashboardProps) {
 
   return (
     <div className="space-y-6">
-      {logoutError && (
+      {actionError && (
         <div
           role="alert"
           className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
         >
-          {logoutError}
+          {actionError}
+        </div>
+      )}
+
+      {actionNotice && (
+        <div
+          role="status"
+          className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"
+        >
+          {actionNotice}
         </div>
       )}
 
@@ -134,6 +229,119 @@ export function AdminDashboard({ config, participants }: AdminDashboardProps) {
         </button>
       </div>
 
+      {/* Pairing Controls */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h2 className="text-lg font-bold text-slate-900">
+              Gift Exchange Pairings
+            </h2>
+            <p className="text-xs text-slate-500">
+              Uses Sattolo&apos;s algorithm so every member gives 1 gift and
+              receives 1 gift—works for both odd and even group sizes.
+            </p>
+          </div>
+
+          {config.status === 'registration_open' ? (
+            <button
+              type="button"
+              onClick={handleGeneratePairings}
+              disabled={pairingBusy || participants.length < 2}
+              className="rounded-xl bg-emerald-700 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-emerald-800 disabled:opacity-50 transition cursor-pointer"
+            >
+              {pairingBusy ? 'Generating...' : 'Generate Pairings'}
+            </button>
+          ) : !confirmingReset ? (
+            <button
+              type="button"
+              onClick={() => setConfirmingReset(true)}
+              disabled={pairingBusy}
+              className="rounded-xl border border-rose-300 bg-rose-50 px-4 py-2 text-sm font-semibold text-rose-800 hover:bg-rose-100 disabled:opacity-50 transition cursor-pointer"
+            >
+              Reset / Re-roll Pairings
+            </button>
+          ) : null}
+        </div>
+
+        {config.status === 'registration_open' && participants.length < 2 && (
+          <p className="text-xs text-slate-500">
+            At least 2 registered members are required before pairings can be
+            generated.
+          </p>
+        )}
+
+        {config.status === 'registration_open' && participants.length === 2 && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900">
+            Warning: Only 2 participants are currently registered, so they will
+            be paired with each other. Register 3 or more for a true Secret
+            Santa surprise.
+          </div>
+        )}
+
+        {confirmingReset && config.status !== 'registration_open' && (
+          <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs sm:text-sm text-rose-900">
+              Are you sure? Resetting clears all current pairings and re-opens
+              registration. Anyone who already checked their match will see a
+              new match after re-rolling.
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleResetPairings}
+                disabled={pairingBusy}
+                className="rounded-lg bg-rose-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-800 disabled:opacity-50 transition cursor-pointer"
+              >
+                {pairingBusy ? 'Resetting...' : 'Confirm Reset'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmingReset(false)}
+                disabled={pairingBusy}
+                className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+
+        {pairings.length > 0 && (
+          <div className="overflow-x-auto rounded-xl border border-slate-200">
+            <table className="w-full text-left text-sm">
+              <thead className="bg-slate-50 text-xs uppercase tracking-wider text-slate-500">
+                <tr>
+                  <th className="px-4 py-3 font-semibold">Giver</th>
+                  <th className="px-4 py-3 font-semibold">Gives To</th>
+                  <th className="px-4 py-3 font-semibold">Receiver Wishlist</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {pairings.map((pair) => (
+                  <tr key={pair.id} className="hover:bg-slate-50/70">
+                    <td className="px-4 py-3 font-medium text-slate-900">
+                      {pair.giverName}
+                      <span className="block text-xs font-normal text-slate-500">
+                        {pair.giverContact}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 font-semibold text-emerald-800">
+                      → {pair.receiverName}
+                    </td>
+                    <td className="px-4 py-3 text-slate-600 max-w-xs truncate">
+                      {pair.receiverWishlist ?? (
+                        <span className="text-slate-400 italic">None</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* Participant Roster */}
       <section className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 p-5">
           <div>

@@ -7,6 +7,10 @@ import {
   getAdminRoster,
   type AdminRosterData,
 } from '@/lib/admin-roster';
+import {
+  createSupabasePairingRepo,
+  type PairingDisplayRow,
+} from '@/lib/pairings';
 import { AdminDashboard } from '@/components/AdminDashboard';
 import { AdminLoginForm } from '@/components/AdminLoginForm';
 
@@ -19,11 +23,17 @@ async function AdminContent() {
   }
 
   let roster: AdminRosterData | null = null;
+  let pairings: PairingDisplayRow[] = [];
   try {
-    const repo = createSupabaseAdminRosterRepo();
-    roster = await getAdminRoster(repo);
+    const rosterRepo = createSupabaseAdminRosterRepo();
+    roster = await getAdminRoster(rosterRepo);
+
+    if (roster.config.status !== 'registration_open') {
+      const pairingRepo = createSupabasePairingRepo();
+      pairings = await pairingRepo.listPairings();
+    }
   } catch (err) {
-    console.error('Failed to load admin roster:', err);
+    console.error('Failed to load admin dashboard data:', err);
     roster = null;
   }
 
@@ -40,6 +50,7 @@ async function AdminContent() {
     <AdminDashboard
       config={roster.config}
       participants={roster.participants}
+      pairings={pairings}
     />
   );
 }
