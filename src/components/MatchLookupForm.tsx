@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 
 type MatchPayload =
   | {
@@ -45,19 +45,31 @@ export function MatchLookupForm({ initialCode = '' }: MatchLookupFormProps) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [match, setMatch] = useState<MatchPayload | null>(null);
+  const activeRef = useRef(true);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
-  // Clear revealed match & credentials whenever route hides (<Activity>) or unmounts
+  // Clear revealed match, credentials, and in-flight requests whenever route hides (<Activity>) or unmounts
   useEffect(() => {
+    activeRef.current = true;
     return () => {
+      activeRef.current = false;
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
       setMatch(null);
       setContact('');
+      setAccessCode(initialCode.trim().toUpperCase());
       setError(null);
+      setSubmitting(false);
     };
-  }, []);
+  }, [initialCode]);
 
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (submitting) return;
+
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
 
     setError(null);
     setSubmitting(true);
@@ -67,17 +79,20 @@ export function MatchLookupForm({ initialCode = '' }: MatchLookupFormProps) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ contact, accessCode }),
+        signal: controller.signal,
       });
 
-      let payload: (MatchPayload & { error?: string }) | { error?: string } | null =
+      let payload: (MatchPayload & { error?: unknown }) | { error?: unknown } | null =
         null;
       try {
         payload = (await res.json()) as
-          | (MatchPayload & { error?: string })
-          | { error?: string };
+          | (MatchPayload & { error?: unknown })
+          | { error?: unknown };
       } catch {
         payload = null;
       }
+
+      if (!activeRef.current) return;
 
       if (
         !res.ok ||
@@ -86,18 +101,29 @@ export function MatchLookupForm({ initialCode = '' }: MatchLookupFormProps) {
         Array.isArray(payload) ||
         !('paired' in payload)
       ) {
-        setError(
-          payload?.error ??
-            `Unable to look up your match (status ${res.status}). Please try again.`
-        );
+        const message =
+          payload &&
+          typeof payload === 'object' &&
+          'error' in payload &&
+          typeof payload.error === 'string'
+            ? payload.error
+            : `Unable to look up your match (status ${res.status}). Please try again.`;
+        setError(message);
         return;
       }
 
       setMatch(payload);
-    } catch {
-      setError('Network error. Please check your connection and try again.');
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return;
+      }
+      if (activeRef.current) {
+        setError('Network error. Please check your connection and try again.');
+      }
     } finally {
-      setSubmitting(false);
+      if (activeRef.current) {
+        setSubmitting(false);
+      }
     }
   }
 
@@ -125,6 +151,17 @@ export function MatchLookupForm({ initialCode = '' }: MatchLookupFormProps) {
             the gift pairings yet. Check back soon before{' '}
             <span className="font-semibold">{formattedDate}</span>!
           </p>
+          {(match.budgetInfo || match.announcement) && (
+            <div className="rounded-xl border border-amber-200/80 bg-white/80 p-3.5 text-left text-xs sm:text-sm text-amber-950 space-y-1">
+              {match.budgetInfo && (
+                <p>
+                  <span className="font-semibold">Suggested Budget:</span>{' '}
+                  {match.budgetInfo}
+                </p>
+              )}
+              {match.announcement && <p>{match.announcement}</p>}
+            </div>
+          )}
           <button
             type="button"
             onClick={handleResetView}

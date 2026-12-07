@@ -1,36 +1,55 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# St. James the Great AYF Group — Gift Exchange (`GiftBox`)
 
-## Getting Started
+A **$0-cost** Secret Santa / Gift Exchange web app built for the **St. James the Great AYF Group** event on **December 17, 2026**.
 
-First, run the development server:
+* **Giver knows Receiver, Receiver never knows Giver:** All database access runs through server-side Next.js API routes using Supabase's `service_role` key with Row Level Security (RLS) locked down.
+* **Works for any group size $\ge 2$ (odd or even):** Uses **Sattolo's algorithm** to generate a single closed cycle with zero self-matches.
+* **Zero-friction member experience:** Members register with their name, phone/email, and optional gift wishlist, and receive a private 6-character **Access Code** (plus a personal `/check?code=...` link).
+* **Admin Dashboard (`/admin`):** Password-protected view of all registered members, Access Codes, one-click pairing generation/re-roll, full `Giver → Receiver` master list, and event settings.
+
+---
+
+## Free-Tier Deployment Guide ($0 Cost, No Credit Card)
+
+### 1. Set Up Supabase (Free Tier)
+1. Create a free project at [supabase.com](https://supabase.com).
+2. Open the **SQL Editor** in your Supabase dashboard and run the entire contents of [`supabase/schema.sql`](./supabase/schema.sql).
+3. Go to **Project Settings → API** and copy:
+   * `Project URL` → `NEXT_PUBLIC_SUPABASE_URL`
+   * `service_role` secret key → `SUPABASE_SERVICE_ROLE_KEY` *(never expose this on the client)*
+
+### 2. Deploy to Vercel (Hobby Free Tier)
+1. Push this repository to GitHub (or import `vrickish/GiftBox`) in [vercel.com](https://vercel.com).
+2. Add the following **Environment Variables** in Vercel Project Settings:
+   * `NEXT_PUBLIC_SUPABASE_URL` — your Supabase Project URL
+   * `SUPABASE_SERVICE_ROLE_KEY` — your Supabase `service_role` key
+   * `ADMIN_PASSWORD` — a strong password for `/admin`
+   * `SESSION_SECRET` — a random string of **at least 32 characters** (e.g., `openssl rand -hex 32`)
+3. Click **Deploy**.
+
+---
+
+## Local Development
 
 ```bash
+cp .env.example .env.local
+# Fill in NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, ADMIN_PASSWORD, and SESSION_SECRET
+
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000):
+* `/` — Member Registration
+* `/check` — Private Match Lookup
+* `/admin` — Admin Dashboard
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+---
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Verification Commands
 
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```bash
+npm test      # Vitest unit, API, privacy, and E2E lifecycle tests
+npm run lint  # ESLint
+npm run build # Production Next.js build + TypeScript check
+```

@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { ExchangeConfig, ParticipantRecord } from '@/lib/registration';
 import type { PairingDisplayRow } from '@/lib/pairings';
 
@@ -23,9 +23,26 @@ export function AdminDashboard({
   const [confirmingReset, setConfirmingReset] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [eventDate, setEventDate] = useState(config.eventDate);
+  const [budgetInfo, setBudgetInfo] = useState(config.budgetInfo ?? '');
+  const [announcement, setAnnouncement] = useState(config.announcement ?? '');
+  const [markCompleted, setMarkCompleted] = useState(
+    config.status === 'completed'
+  );
+  const [savingSettings, setSavingSettings] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
+
+  const configKey = `${config.status}|${config.eventDate}|${config.budgetInfo ?? ''}|${config.announcement ?? ''}`;
+  const [syncedConfigKey, setSyncedConfigKey] = useState(configKey);
+  if (syncedConfigKey !== configKey) {
+    setSyncedConfigKey(configKey);
+    setEventDate(config.eventDate);
+    setBudgetInfo(config.budgetInfo ?? '');
+    setAnnouncement(config.announcement ?? '');
+    setMarkCompleted(config.status === 'completed');
+  }
 
   useEffect(() => {
     mountedRef.current = true;
@@ -140,6 +157,51 @@ export function AdminDashboard({
     } finally {
       if (mountedRef.current) {
         setPairingBusy(false);
+      }
+    }
+  }
+
+  async function handleSaveSettings(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (savingSettings) return;
+    setActionError(null);
+    setActionNotice(null);
+    setSavingSettings(true);
+
+    try {
+      const res = await fetch('/api/admin/settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          eventDate,
+          budgetInfo,
+          announcement,
+          ...(config.status !== 'registration_open' ? { markCompleted } : {}),
+        }),
+      });
+
+      let payload: { config?: ExchangeConfig; error?: string } | null = null;
+      try {
+        payload = (await res.json()) as {
+          config?: ExchangeConfig;
+          error?: string;
+        };
+      } catch {
+        payload = null;
+      }
+
+      if (!res.ok || !payload?.config) {
+        setActionError(payload?.error ?? 'Failed to save event settings.');
+        return;
+      }
+
+      setActionNotice('Event settings updated.');
+      router.refresh();
+    } catch {
+      setActionError('Network error while saving settings.');
+    } finally {
+      if (mountedRef.current) {
+        setSavingSettings(false);
       }
     }
   }
@@ -340,6 +402,98 @@ export function AdminDashboard({
           </div>
         )}
       </section>
+
+      {/* Event Settings */}
+      <form
+        onSubmit={handleSaveSettings}
+        className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4"
+      >
+        <div>
+          <h2 className="text-lg font-bold text-slate-900">Event Settings</h2>
+          <p className="text-xs text-slate-500">
+            Configure the exchange date, suggested budget, and group announcement
+            displayed to members.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label
+              htmlFor="eventDate"
+              className="block text-xs font-medium text-slate-700"
+            >
+              Exchange Date
+            </label>
+            <input
+              id="eventDate"
+              type="date"
+              required
+              value={eventDate}
+              onChange={(e) => setEventDate(e.target.value)}
+              className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="budgetInfo"
+              className="block text-xs font-medium text-slate-700"
+            >
+              Suggested Budget <span className="text-slate-400">(optional)</span>
+            </label>
+            <input
+              id="budgetInfo"
+              type="text"
+              maxLength={120}
+              value={budgetInfo}
+              onChange={(e) => setBudgetInfo(e.target.value)}
+              placeholder="e.g. $15 - $25 (or GHS 150)"
+              className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label
+            htmlFor="announcement"
+            className="block text-xs font-medium text-slate-700"
+          >
+            Group Announcement / Note{' '}
+            <span className="text-slate-400">(optional)</span>
+          </label>
+          <textarea
+            id="announcement"
+            rows={2}
+            maxLength={500}
+            value={announcement}
+            onChange={(e) => setAnnouncement(e.target.value)}
+            placeholder="e.g. Bring wrapped gifts to the AYF Hall by 5:00 PM on December 17!"
+            className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+          />
+        </div>
+
+        {config.status !== 'registration_open' && (
+          <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={markCompleted}
+              onChange={(e) => setMarkCompleted(e.target.checked)}
+              className="h-4 w-4 rounded border-slate-300 text-emerald-700 focus:ring-emerald-600"
+            />
+            <span>Mark gift exchange as Completed (archive state)</span>
+          </label>
+        )}
+
+        <div className="flex justify-end">
+          <button
+            type="submit"
+            disabled={savingSettings}
+            className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60 transition cursor-pointer"
+          >
+            {savingSettings ? 'Saving...' : 'Save Settings'}
+          </button>
+        </div>
+      </form>
 
       {/* Participant Roster */}
       <section className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
